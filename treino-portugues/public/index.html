@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Treino de Português FGV</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1c1d22;--mut:#666a73;--bd:#dedbd2;--ac:#2f4bd8;--ok:#157347;--no:#b3261e;--okb:#e4f3ea;--nob:#fbe9e7}
+@media(prefers-color-scheme:dark){:root{--bg:#121318;--card:#1b1d24;--tx:#ececf0;--mut:#9ca0ab;--bd:#30333d;--ac:#8c9eff;--ok:#6fd39b;--no:#ff9289;--okb:#153023;--nob:#391b19}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px 60px}
+h1{font-size:1.4rem;margin:0 0 4px}
+.mut{color:var(--mut);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;margin-top:14px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.p{background:var(--ac);border-color:var(--ac);color:var(--bg);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips button{font-size:.85rem;padding:5px 11px;border-radius:99px}
+.chips button.on{border-color:var(--ac);color:var(--ac);font-weight:600}
+.alt{display:block;width:100%;text-align:left;margin-top:8px}
+.alt.ok{background:var(--okb);border-color:var(--ok)}
+.alt.no{background:var(--nob);border-color:var(--no)}
+.alt:disabled{cursor:default;color:var(--tx)}
+.lock{border-color:var(--no)}
+.bar{height:8px;background:var(--bd);border-radius:9px;overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--ac)}
+textarea,input,select{width:100%;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px;margin-top:6px}
+textarea{min-height:90px}
+.q{white-space:pre-wrap}
+details summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Treino de Português</h1>
+<div class="mut">Questões inéditas no estilo FGV. Banco compartilhado entre todos os usuários.</div>
+<div class="chips" id="topics"></div>
+<div id="warn" class="mut" role="alert"></div>
+<div id="status"></div>
+<div id="quiz" class="card"></div>
+
+<details class="card"><summary>Importar prova (PDF ou texto)</summary>
+<p class="mut">1. Escolha o PDF ou cole o texto das questões. 2. Cole o gabarito do mesmo tipo de prova. 3. Revise e salve. Só as questões de Português são importadas. Para uso pessoal.</p>
+<input type="file" id="pdf" accept="application/pdf">
+<textarea id="raw" placeholder="1&#10;Enunciado...&#10;(A) ...&#10;(B) ...&#10;(C) ...&#10;(D) ...&#10;(E) ..."></textarea>
+<textarea id="key" placeholder="Gabarito: 1-A 2-C 3-E ..."></textarea>
+<label class="mut"><input type="checkbox" id="allpt" style="width:auto"> O texto já contém só questões de Português</label>
+<p><button class="p" id="parse">Analisar</button></p>
+<div id="review"></div>
+</details>
+
+<details class="card"><summary>Administrador</summary>
+<p class="mut">Informe a senha para publicar ou remover questões do banco compartilhado.</p>
+<input type="password" id="token" placeholder="Senha de administrador" autocomplete="off">
+<label class="mut"><input type="checkbox" id="rights" style="width:auto"> Sou autor das questões ou tenho autorização para publicá-las</label>
+</details>
+
+<details class="card"><summary>Desempenho e backup</summary>
+<div id="stats"></div>
+<p><button id="copy">Copiar backup</button> <button id="reset">Zerar progresso</button></p>
+<textarea id="backup" placeholder="Cole um backup aqui para restaurar"></textarea>
+<button id="restore">Restaurar</button>
+<div class="mut" id="msg"></div>
+</details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+"use strict";
+const T={
+int:["Interpretação","Responda só com o que o texto autoriza. Desconfie de generalizações como sempre, nunca e todos."],
+con:["Conectivos","Troque o conectivo por outro conhecido: mas (oposição), porque (causa), embora (concessão), portanto (conclusão)."],
+cla:["Classes de palavras","A classe depende da função na frase, não da palavra isolada."],
+cra:["Crase","Crase = preposição a + artigo a. Teste trocando por um masculino: se virar 'ao', há crase."],
+pon:["Pontuação","Não se separa sujeito de verbo, nem verbo de complemento, com uma só vírgula."],
+cco:["Concordância","Ache o núcleo do sujeito. 'Haver' (existir) e 'fazer' (tempo) são impessoais."],
+sem:["Semântica e figuras","Observe o sentido no contexto: literal ou figurado."],
+ree:["Reescrita e vozes","A reescrita deve manter sentido, tempo verbal e correção."]};
+
+// [tópico, enunciado, correta, errada x4, explicação]
+const BASE=[
+["int","'Nem todo livro caro é bom.' Conclui-se corretamente que:","há ao menos um livro caro que não é bom","nenhum livro caro é bom","todo livro barato é bom","livros bons são baratos","todo livro ruim é caro","Negar 'todo caro é bom' significa que existe pelo menos um caro que não é bom."],
+["int","'Até o diretor chegou atrasado.' A palavra 'até' deixa implícito que:","o atraso do diretor era pouco esperado","só o diretor se atrasou","o diretor sempre se atrasa","ninguém mais se atrasou","o diretor chegou no limite do horário","'Até' indica inclusão com surpresa."],
+["int","'Pedro parou de fumar.' O pressuposto da frase é que Pedro:","fumava antes","fuma escondido","nunca fumou","vai voltar a fumar","fumava muito","'Parar de' pressupõe que a ação ocorria. A quantidade não é informada."],
+["int","'A cidade cresceu; o trânsito, porém, piorou.' O autor apresenta o crescimento como:","fato acompanhado de um efeito negativo","algo totalmente positivo","consequência do trânsito","hipótese ainda não confirmada","fato sem relação com o trânsito","'Porém' contrapõe um aspecto negativo ao crescimento."],
+["int","Qual frase expressa uma opinião, e não apenas um fato?","O novo museu é encantador.","O museu abre às nove horas.","O museu tem três andares.","A entrada custa dez reais.","O museu foi inaugurado em março.","'Encantador' é um juízo de valor."],
+["int","'Quem não arrisca não petisca.' A frase, como argumento, defende:","a necessidade de ousar para obter algo","a prudência acima de tudo","que arriscar garante o sucesso","que petiscar é arriscado","que a sorte decide tudo","Arriscar é condição necessária, não garantia."],
+["int","'Os candidatos que estudaram passaram.' Sem vírgulas, entende-se que:","passaram aqueles que estudaram","todos os candidatos estudaram e passaram","nenhum outro candidato existia","estudar foi inútil","todos passaram","A oração restritiva delimita um subconjunto."],
+
+["con","'Saiu cedo, contudo chegou atrasado.' 'Contudo' indica:","oposição","causa","conclusão","condição","finalidade","'Contudo' é adversativo."],
+["con","'Embora chovesse, fomos à praia.' A primeira oração expressa:","concessão","causa","consequência","condição","tempo","Concessão: obstáculo que não impede o fato."],
+["con","'Como estava cansado, dormiu.' 'Como' indica:","causa","comparação","modo","conformidade","concessão","Equivale a 'porque'."],
+["con","'Fez tudo como o mestre ensinou.' 'Como' indica:","conformidade","causa","comparação","finalidade","condição","Equivale a 'conforme'."],
+["con","'Estude, para que não se arrependa.' A locução indica:","finalidade","causa","proporção","tempo","concessão","'Para que' introduz o objetivo."],
+["con","'Desde que você ajude, termino hoje.' 'Desde que' indica:","condição","tempo","causa","conclusão","oposição","Com subjuntivo, equivale a 'caso'."],
+["con","'Falou tanto que ficou rouco.' A segunda oração expressa:","consequência","causa","comparação","finalidade","condição","'Tanto... que' introduz o resultado."],
+["con","'À medida que lia, entendia mais.' A locução indica:","proporção","causa","condição","concessão","conclusão","Duas ações variam juntas."],
+
+["cla","Em 'Ele fala alto', a palavra 'alto' é:","advérbio","adjetivo","substantivo","interjeição","preposição","Modifica o verbo e fica invariável."],
+["cla","Em 'O jantar estava ótimo', 'jantar' é:","substantivo","verbo","adjetivo","advérbio","pronome","O artigo substantiva a palavra."],
+["cla","Em 'Há bastantes motivos', 'bastantes' é:","pronome indefinido","advérbio","substantivo","conjunção","numeral","Acompanha substantivo e varia: muitos motivos."],
+["cla","Em qual frase 'só' é adjetivo?","Ela ficou só em casa.","Só quero um café.","Ele só dorme.","Faltam só dois dias.","Só agora percebi.","Na correta, 'só' equivale a 'sozinha'."],
+["cla","Em 'um grande homem' e 'um homem grande', a mudança de posição do adjetivo:","altera o sentido","altera apenas a classe de 'homem'","não produz efeito","gera erro","transforma 'grande' em advérbio","Antes: notável. Depois: de grande porte."],
+["cla","Em 'O livro que li é bom', 'que' é:","pronome relativo","conjunção integrante","interjeição","advérbio","preposição","Retoma 'livro'; equivale a 'o qual'."],
+["cla","Em 'Espero que você venha', 'que' é:","conjunção integrante","pronome relativo","pronome interrogativo","advérbio","partícula de realce","Introduz oração que completa o verbo: espero isso."],
+
+["cra","Assinale a frase em que o acento de crase está correto.","Fui à feira.","Começou à chover.","Entreguei à ele.","Andamos à cavalo.","Falei à todos.","Não há crase antes de verbo, pronome pessoal, masculino ou 'todos'."],
+["cra","Complete: 'O curso vai de segunda ___ sexta.'","a","à","há","á","às","Sem artigo em 'segunda', não há artigo em 'sexta'."],
+["cra","Complete: 'Chegamos ___ duas horas em ponto.' (horário)","às","as","a","à","há","Indicação de hora determinada leva crase."],
+["cra","Complete: 'Não o vejo ___ dois anos.'","há","à","a","ah","às","Tempo decorrido usa o verbo haver."],
+["cra","Assinale a frase correta.","Refiro-me àquele projeto.","Refiro-me à este projeto.","Refiro-me à um projeto.","Refiro-me à projetos.","Refiro-me à você.","Preposição a + 'aquele' = 'àquele'."],
+["cra","Complete: 'Sua blusa é igual ___ que comprei.'","à","a","há","á","ah","Igual a + a (aquela) que."],
+["cra","Em qual frase a crase está correta?","Saiu às pressas.","Pagou à prazo.","Escreveu à lápis.","Ficou cara à cara.","Voltou à pé.","Locução feminina leva crase; masculinas e palavras repetidas não."],
+
+["pon","Assinale a frase com pontuação correta.","Ontem, os alunos fizeram a prova.","Os alunos, fizeram a prova.","Os alunos fizeram, a prova.","Ontem os alunos fizeram a, prova.","Os, alunos fizeram a prova.","A vírgula isola o adjunto deslocado."],
+["pon","Em 'Maria, venha cá.', a vírgula separa:","um vocativo","um aposto","um sujeito","um objeto","uma oração adjetiva","'Maria' é um chamamento."],
+["pon","Em 'Brasília, capital do país, é planejada.', as vírgulas isolam:","um aposto","um vocativo","um adjunto de tempo","o sujeito","o predicativo","O trecho explica 'Brasília'."],
+["pon","Em 'Eu gosto de café; ela, de chá.', a vírgula indica:","a omissão do verbo","um vocativo","um aposto","uma enumeração","um erro","É a elipse de 'gosta'."],
+["pon","Qual o efeito das vírgulas em 'Os servidores, que protestaram, foram ouvidos.'?","indicam que todos os servidores protestaram","restringem a um grupo de servidores","indicam dúvida","marcam um vocativo","não alteram nada","A oração explicativa vale para o conjunto todo."],
+["pon","Os dois-pontos em 'Só quero uma coisa: paz.' introduzem:","um esclarecimento","uma citação","uma oposição","uma condição","um vocativo","'Paz' explica qual é a coisa."],
+
+["cco","Assinale a frase correta.","Houve muitos problemas.","Houveram muitos problemas.","Haviam muitas pessoas.","Fazem dez anos que parti.","Devem haver soluções.","'Haver' no sentido de existir fica no singular."],
+["cco","Complete: '___ vagas para engenheiros.'","Existem","Existe","Há-se","Haverão","Existirá","'Existir' concorda com o sujeito 'vagas'."],
+["cco","Assinale a frase correta.","Vendem-se casas.","Vende-se casas.","Precisam-se de pedreiros.","Alugam-se de quartos.","Consertam-se roupa.","Com 'se' apassivador, o verbo concorda com o sujeito."],
+["cco","Complete: 'Ela mesma disse: estou muito ___.'","obrigada","obrigado","obrigados","obrigadas","obrigadamente","Concorda com quem fala."],
+["cco","Assinale a frase correta.","É proibida a entrada.","É proibido a entrada.","É proibida entrada.","Água é boa necessária.","É necessário as provas.","Com artigo, o adjetivo concorda."],
+["cco","Complete: 'Ao meio-dia e ___.'","meia","meio","meios","meias","metade","Meia (hora)."],
+["cco","Assinale a frase correta.","A maioria dos alunos passou.","Os alunos passou.","Nós vai agora.","Um dos que chegou cedo foram eu.","Mais de um candidato faltaram.","Com 'a maioria de', o singular é correto."],
+
+["sem","Em 'Ele é um leão no trabalho', há:","metáfora","comparação com conectivo","ironia","eufemismo","onomatopeia","Comparação implícita, sem 'como'."],
+["sem","Em 'Ela é forte como um touro', há:","comparação","metáfora","metonímia","hipérbato","eufemismo","O conectivo 'como' está expresso."],
+["sem","Em 'Li Machado nas férias', há:","metonímia","metáfora","antítese","pleonasmo","ironia","O autor no lugar da obra."],
+["sem","'Ele faltou com a verdade' é um:","eufemismo","paradoxo","pleonasmo","hipérbato","onomatopeia","Suaviza 'mentiu'."],
+["sem","'Já falei um milhão de vezes' é:","hipérbole","eufemismo","metonímia","antítese","personificação","Exagero intencional."],
+["sem","'O vento sussurrava segredos' é:","personificação","hipérbole","metonímia","eufemismo","pleonasmo","Ação humana atribuída ao vento."],
+["sem","Em 'tráfego' e 'tráfico', temos palavras:","parônimas","sinônimas","antônimas","homônimas perfeitas","polissêmicas","São parecidas na forma e diferentes no sentido."],
+
+["ree","A voz passiva de 'O juiz anulou o gol' é:","O gol foi anulado pelo juiz.","O gol é anulado pelo juiz.","O gol era anulado pelo juiz.","O juiz foi anulado pelo gol.","Anulou-se o juiz.","Mantém o pretérito perfeito."],
+["ree","A voz ativa de 'A ponte será construída pela empresa' é:","A empresa construirá a ponte.","A empresa constrói a ponte.","A empresa construiria a ponte.","A ponte construirá a empresa.","A empresa construiu a ponte.","Mantém o futuro do presente."],
+["ree","'Caso você venha, avise.' mantém o sentido em:","Se você vier, avise.","Quando você veio, avisou.","Porque você vem, avise.","Embora você venha, avise.","Se você vir, avise.","O futuro do subjuntivo de 'vir' é 'vier'."],
+["ree","Qual frase mantém o paralelismo?","Gosto de ler e de viajar.","Gosto de ler e viagens.","Quero paz e que sejam felizes.","Ele é culto e tem inteligência.","Pediu silêncio e que saíssem.","Os termos coordenados têm a mesma estrutura."],
+["ree","'Apesar de estudar, não passou.' equivale a:","Embora estudasse, não passou.","Como estudava, não passou.","Se estudasse, não passaria.","Estudou, portanto não passou.","Não passou porque estudou.","Mantém a ideia de concessão."],
+["ree","No discurso indireto, 'Ele disse: Estou pronto.' fica:","Ele disse que estava pronto.","Ele disse que estou pronto.","Ele disse que estará pronto.","Ele disse que esteja pronto.","Ele disse se estava pronto.","O presente passa a pretérito imperfeito."],
+["ree","A forma passiva sintética de 'Documentos foram perdidos' é:","Perderam-se documentos.","Perdeu-se documentos.","Perde-se documentos.","Perderam-se de documentos.","Perderiam-se documentos.","Verbo no plural, no mesmo tempo."]];
+
+const LESSON={
+int:["Leia o comando antes do texto: ele diz o que procurar.","Separe o que está escrito, o pressuposto e o que é só suposição sua.","Elimine alternativas que exageram, reduzem ou contradizem o texto."],
+con:["Oposição: mas, porém, contudo. Concessão: embora, ainda que.","Causa: porque, já que. Consequência: tanto que. Conclusão: portanto, logo.","Condição: se, caso. Finalidade: para que. Proporção: à medida que.","'Como' e 'desde que' mudam de valor: troque por um sinônimo para testar."],
+cla:["Substantivo nomeia; artigo pode substantivar qualquer palavra.","Adjetivo caracteriza um nome e costuma variar.","Advérbio modifica verbo, adjetivo ou advérbio e é invariável.","'Que' retomando um nome é pronome relativo; completando um verbo é conjunção integrante."],
+cra:["Verifique se o termo anterior pede a preposição 'a'.","Verifique se o termo seguinte aceita o artigo 'a'.","Não há crase antes de verbo, palavra masculina ou pronome pessoal.","Há crase em horas determinadas e em locuções femininas (às pressas)."],
+pon:["Não separe sujeito, verbo e complemento com uma única vírgula.","Isole vocativo, aposto e adjunto adverbial deslocado.","Oração adjetiva com vírgulas explica; sem vírgulas restringe.","Vírgula no lugar de verbo indica elipse."],
+cco:["Encontre o núcleo do sujeito antes de flexionar o verbo.","'Haver' (existir) e 'fazer' (tempo) ficam no singular.","'Vendem-se casas' (passiva), mas 'Precisa-se de pedreiros'.","'É proibido entrada', mas 'É proibida a entrada'."],
+sem:["Metáfora: comparação sem conectivo. Comparação: com conectivo.","Metonímia: troca por termo ligado (autor pela obra).","Hipérbole exagera; eufemismo suaviza; personificação humaniza.","Parônimos são parecidos; homônimos soam ou se escrevem igual."],
+ree:["Compare sentido, tempo verbal e correção, nessa ordem.","Na passiva, o objeto vira sujeito e o tempo se mantém.","Paralelismo: termos coordenados com a mesma estrutura.","Troca de conectivo deve manter a relação lógica."]};
+const KEY="treinoPT1",MIN=5; // não mude KEY: é ela que preserva os dados entre atualizações
+const fresh=()=>({custom:[],stats:{},notes:{},lock:null,sel:Object.keys(T),recent:[]});
+let S=fresh();
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){
+  const w=document.getElementById("warn");if(w)w.textContent="Atenção: este navegador não conseguiu salvar. Copie um backup antes de fechar.";return false}};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const bank=()=>BASE.map((b,i)=>({id:"b"+i,t:b[0],q:b[1],alts:b.slice(2,7),ok:0,exp:b[7],mix:true})).concat(S.custom,shared);
+let shared=[];
+let cur=null,view=null,done=false;
+
+function next(){
+  const topics=S.lock?[S.lock.t]:S.sel;
+  const pool=bank().filter(q=>topics.includes(q.t));
+  done=false;
+  if(!pool.length){cur=null;return render()}
+  let opts=pool.filter(q=>!S.recent.includes(q.id));
+  if(!opts.length){const last=S.recent.at(-1);opts=pool.filter(q=>q.id!==last);S.recent=[]}
+  if(!opts.length)opts=pool;
+  cur=opts[Math.random()*opts.length|0];
+  const idx=cur.alts.map((_,i)=>i);
+  view={order:cur.mix?shuffle(idx):idx,pick:null};
+  render();
+}
+
+function answer(i){
+  if(done)return;done=true;view.pick=i;
+  const right=i===cur.ok;
+  if(view.revealed){view.msg="Não contou, porque você viu a resposta antes.";S.recent.push(cur.id);save();return render()}
+  const s=S.stats[cur.t]||(S.stats[cur.t]={n:0,ok:0});
+  s.n++;if(right)s.ok++;
+  S.recent.push(cur.id);
+  view.msg="";
+  if(S.lock&&S.lock.t===cur.t){
+    S.lock.n++;if(right)S.lock.ok++;
+    // mais de 80%, com pelo menos MIN respostas
+    if(S.lock.n>=MIN&&S.lock.ok*5>S.lock.n*4){view.msg="Tópico liberado!";S.lock=null}
+  }else if(!right){S.lock={t:cur.t,n:0,ok:0}}
+  save();render();
+}
+
+function render(){
+  $("topics").innerHTML=Object.keys(T).map(k=>`<button data-t="${k}" class="${(S.lock?S.lock.t===k:S.sel.includes(k))?"on":""}">${T[k][0]} (${bank().filter(q=>q.t===k).length})</button>`).join("");
+  const L=S.lock;
+  $("status").innerHTML=L?`<div class="card lock"><b>Reforço: ${T[L.t][0]}</b><div class="bar"><i style="width:${L.n?L.ok/L.n*100:0}%"></i></div><div class="mut">${L.ok} de ${L.n} certas. Para avançar: mais de 80%, com no mínimo ${MIN} respostas.</div></div>`:"";
+  if(!cur){$("quiz").innerHTML="Selecione pelo menos um tópico.";}
+  else{
+    let h=`<div class="mut">${T[cur.t][0]}${cur.mix?"":" · importada"}</div><p class="q">${esc(cur.q)}</p>`;
+    view.order.forEach((i,p)=>{
+      const c=done?(i===cur.ok?"ok":i===view.pick?"no":""):"";
+      h+=`<button class="alt ${c}" data-a="${i}" ${done?"disabled":""}>(${"ABCDE"[p]}) ${esc(cur.alts[i])}</button>`;
+    });
+    if(done){
+      const letter="ABCDE"[view.order.indexOf(cur.ok)];
+      h+=view.pick===cur.ok?`<p><b>Certo.</b> ${view.msg}</p>`:`<p><b>Errado.</b> Resposta: (${letter}) ${esc(cur.alts[cur.ok])} ${view.msg}</p>`;
+      h+=`<p>${esc(cur.exp||"Sem explicação cadastrada para esta questão.")}</p><p class="mut">Dica do tópico: ${T[cur.t][1]}</p><button class="p" id="nx">Próxima</button>`;
+    }
+    if(cur.id[0]==="s"&&$("token").value)h+=`<p><button id="remove">Remover do banco compartilhado</button></p>`;
+    h+=`<p><button id="study">${view.study?"Fechar estudo":"Estudar esta questão"}</button></p>`;
+    if(view.study){
+      h+=`<div class="card"><b>${T[cur.t][0]}: como resolver</b><ul>${LESSON[cur.t].map(x=>"<li>"+x+"</li>").join("")}</ul>`;
+      h+=view.revealed||done?`<p><b>Resposta:</b> ${esc(cur.alts[cur.ok])}<br>${esc(cur.exp||"Sem explicação cadastrada. Escreva a sua nas anotações.")}</p>`:`<button id="reveal">Ver resposta e explicação</button> <span class="mut">(a questão deixa de contar)</span>`;
+      h+=`<textarea id="note" placeholder="Minhas anotações sobre esta questão">${esc(S.notes[cur.id]||"")}</textarea></div>`;
+    }
+    $("quiz").innerHTML=h;
+  }
+  $("stats").innerHTML="<p>"+Object.keys(T).map(k=>{const s=S.stats[k];return `${T[k][0]}: ${s?Math.round(s.ok/s.n*100)+"% ("+s.ok+"/"+s.n+")":"sem respostas"}`}).join("<br>")+"</p>";
+}
+
+$("topics").onclick=e=>{
+  const k=e.target.dataset.t;if(!k)return;
+  if(S.lock){$("status").scrollIntoView();return}
+  S.sel=S.sel.length===Object.keys(T).length?[k]:S.sel.includes(k)?S.sel.filter(x=>x!==k):[...S.sel,k];
+  if(!S.sel.length)S.sel=Object.keys(T);
+  save();next();
+};
+$("quiz").onclick=e=>{
+  if(e.target.id==="nx")next();
+  else if(e.target.id==="study"){view.study=!view.study;render()}
+  else if(e.target.id==="remove")remove();
+  else if(e.target.id==="reveal"){view.revealed=true;render()}
+  else if(e.target.dataset.a!==undefined)answer(+e.target.dataset.a);
+};
+
+$("quiz").oninput=e=>{if(e.target.id==="note"){S.notes[cur.id]=e.target.value;save()}};
+
+/* ---------- importação ---------- */
+$("pdf").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  $("raw").value="Lendo PDF...";
+  try{
+    const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
+    let out="";
+    for(let p=1;p<=doc.numPages;p++){
+      const page=await doc.getPage(p),mid=page.getViewport({scale:1}).width/2;
+      const items=(await page.getTextContent()).items.filter(i=>i.str.trim());
+      for(const col of [items.filter(i=>i.transform[4]<mid),items.filter(i=>i.transform[4]>=mid)]){
+        col.sort((a,b)=>Math.abs(a.transform[5]-b.transform[5])>3?b.transform[5]-a.transform[5]:a.transform[4]-b.transform[4]);
+        let y=null;
+        for(const i of col){out+=(y!==null&&Math.abs(y-i.transform[5])>3?"\n":" ")+i.str;y=i.transform[5]}
+        out+="\n";
+      }
+    }
+    $("raw").value=out;
+  }catch(err){$("raw").value="";$("review").textContent="Não consegui ler o PDF. Copie o texto e cole manualmente."}
+};
+
+function guess(q){
+  const r=[["cra",/crase|acento grave/i],["pon",/vírgula|pontuação|dois-pontos|travessão|ponto e vírgula/i],["con",/conectivo|conjunção|conector|valor semântico|relação lógica/i],["cco",/concordância/i],["ree",/reescri|voz passiva|voz ativa|paralelismo|mantendo o sentido|nominaliza/i],["sem",/figura|metáfora|sinônim|antônim|significado|sentido figurado/i],["cla",/classe|adjetivo|substantivo|advérbio|pronome|verbo/i]];
+  return (r.find(x=>x[1].test(q))||["int"])[0];
+}
+
+// Mantém apenas os trechos sob o título "Língua Portuguesa", até o título da próxima matéria.
+const PT_HEAD=/^(l[íi]ngua portuguesa|portugu[êe]s)( e interpretação de textos?)?$/i;
+const OTHER_HEAD=/^((l[íi]ngua )?(inglesa|espanhola|ingl[êe]s|espanhol)|racioc[íi]nio l[óo]gico.*|matem[áa]tica.*|(no[çc][õo]es|conhecimentos?|legisla[çc][ãa]o|direito|administra[çc][ãa]o|inform[áa]tica|atualidades|hist[óo]ria|geografia|contabilidade|economia|estat[íi]stica|[ée]tica|auditoria)( [^.:;?!]*)?|m[óo]dulo\s+(ii|iii|iv|2|3)\b.*)$/i;
+function onlyPortuguese(text){
+  let inside=false,seen=false;const out=[];
+  for(const line of text.replace(/\r/g,"").split("\n")){
+    const l=line.trim().replace(/\s+/g," ");
+    if(PT_HEAD.test(l)){inside=seen=true;continue}
+    if(l.length<70&&/^[A-ZÀ-Ú]/.test(l)&&OTHER_HEAD.test(l)){inside=false;continue}
+    if(inside)out.push(line);
+  }
+  return seen?out.join("\n"):null;
+}
+
+let found=[];
+$("parse").onclick=()=>{
+  const gab={};
+  for(const m of $("key").value.matchAll(/(\d{1,3})\s*[-–.:)]?\s*([A-E])(?![a-zà-ú])/gi))gab[+m[1]]=m[2].toUpperCase();
+  const all=$("allpt").checked;
+  const text=all?$("raw").value.replace(/\r/g,""):onlyPortuguese($("raw").value);
+  if(text===null){found=[];$("review").textContent='Não achei o título "Língua Portuguesa". Se o texto colado já tem só Português, marque a opção acima e analise de novo.';return}
+  const blocks=text.split(/^\s*(\d{1,3})\s*$/m);
+  found=[];
+  for(let i=1;i<blocks.length;i+=2){
+    const n=+blocks[i],parts=blocks[i+1].split(/^\s*\(\s*([A-E])\s*\)/m);
+    if(parts.length<9)continue;
+    const alts=[];for(let j=2;j<parts.length;j+=2)alts.push(parts[j].trim().replace(/\s*\n\s*/g," "));
+    const q=parts[0].trim();
+    found.push({n,q,alts:alts.slice(0,5),ok:gab[n]?"ABCDE".indexOf(gab[n]):-1,t:guess(q)});
+  }
+  $("review").innerHTML=found.length?`<p>${found.length} questões de Português encontradas. Confira antes de salvar.</p>`+found.map((f,i)=>`<div class="card"><b>Questão ${f.n}</b><textarea id="q${i}">${esc(f.q)}</textarea><div class="mut q">${f.alts.map((a,j)=>"("+"ABCDE"[j]+") "+esc(a)).join("\n")}</div><select id="t${i}">${Object.keys(T).map(k=>`<option value="${k}" ${k===f.t?"selected":""}>${T[k][0]}</option>`).join("")}</select><select id="k${i}"><option value="-1">Não importar</option>${f.alts.map((_,j)=>`<option value="${j}" ${j===f.ok?"selected":""}>Correta: ${"ABCDE"[j]}</option>`).join("")}</select><input id="e${i}" placeholder="Explicação (opcional)"></div>`).join("")+`<p><button class="p" id="saveimp">Salvar só para mim</button> <button id="publish">Publicar para todos</button></p><div id="pubmsg" role="alert"></div>`:"Nenhuma questão reconhecida. Cada número deve ficar sozinho na linha e cada alternativa começar com (A), (B)...";
+};
+$("review").onclick=e=>{
+  if(e.target.id==="publish")return publish();
+  if(e.target.id!=="saveimp")return;
+  const seen=new Set(S.custom.map(q=>q.q+q.alts.join()));
+  let n=0;
+  found.forEach((f,i)=>{
+    const ok=+$("k"+i).value,q=$("q"+i).value.trim(),sig=q+f.alts.join();
+    if(ok<0||seen.has(sig))return;
+    seen.add(sig);
+    S.custom.push({id:"c"+Date.now()+"-"+i,t:$("t"+i).value,q,alts:f.alts,ok,exp:$("e"+i).value.trim()});n++;
+  });
+  const kept=save();render();$("review").textContent=kept?n+" questões salvas neste navegador.":"Não foi possível salvar. Copie um backup agora.";
+};
+
+/* ---------- banco compartilhado ---------- */
+const auth=()=>({Authorization:"Bearer "+$("token").value,"Content-Type":"application/json"});
+async function loadShared(){
+  try{
+    const r=await fetch("/api/questions");if(!r.ok)throw 0;
+    shared=(await r.json()).filter(q=>T[q.t]);
+  }catch(e){$("warn").textContent="Não foi possível carregar o banco compartilhado."}
+}
+async function publish(){
+  const out=$("pubmsg");
+  if(!$("token").value||!$("rights").checked){out.textContent="Em Administrador, informe a senha e marque a autorização.";return}
+  const list=found.map((f,i)=>({t:$("t"+i).value,q:$("q"+i).value.trim(),alts:f.alts,ok:+$("k"+i).value,exp:$("e"+i).value.trim()})).filter(q=>q.ok>=0);
+  try{
+    const r=await fetch("/api/questions",{method:"POST",headers:auth(),body:JSON.stringify(list)});
+    const d=await r.json();
+    if(!r.ok){out.textContent=d.error;return}
+    await loadShared();render();out.textContent=d.added+" questões publicadas.";
+  }catch(e){out.textContent="Falha de conexão."}
+}
+async function remove(){
+  const r=await fetch("/api/questions/"+cur.id,{method:"DELETE",headers:auth()}).catch(()=>null);
+  if(!r||!r.ok){$("warn").textContent="Não foi possível remover. Confira a senha.";return}
+  await loadShared();next();
+}
+
+/* ---------- backup ---------- */
+$("copy").onclick=async()=>{
+  const data=JSON.stringify(S);
+  try{await navigator.clipboard.writeText(data);$("msg").textContent="Backup copiado."}
+  catch(e){$("backup").value=data;$("backup").select();$("msg").textContent="Copie o texto selecionado."}
+};
+$("restore").onclick=()=>{
+  try{
+    const d=JSON.parse($("backup").value);
+    if(!Array.isArray(d.custom)||!Array.isArray(d.sel))throw 0;
+    d.custom=d.custom.filter(q=>T[q.t]&&Array.isArray(q.alts)).map(q=>({...q,mix:false}));
+    S=Object.assign(fresh(),d);if(S.lock&&!T[S.lock.t])S.lock=null;
+    save();next();$("msg").textContent="Backup restaurado.";
+  }catch(e){$("msg").textContent="Backup inválido."}
+};
+let armed=false;
+$("reset").onclick=()=>{
+  if(!armed){armed=true;$("reset").textContent="Clique de novo para zerar";return}
+  armed=false;$("reset").textContent="Zerar progresso";
+  S={...fresh(),custom:S.custom};save();next();
+};
+loadShared().then(next);
+</script>
+</body>
+</html>
